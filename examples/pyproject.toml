@@ -9,6 +9,7 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "agentic-lib",
+    "indian-share-market-manager",
     "upstox-lib",
 ]
 
@@ -28,3 +29,4 @@ dev = [
 [tool.uv.sources]
 agentic-lib = { path = "../agentic-lib", editable = true }
 upstox-lib = { path = "../upstox-lib", editable = true }
+indian-share-market-manager = { path = "../indian_share_market_manager", editable = true }
