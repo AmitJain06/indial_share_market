@@ -4,10 +4,9 @@ This directory is the Python examples project in the `indian_share_market` repos
 
 ## After checkout
 
-From the repository root, switch to the example project branch and enter this project directory:
+From the repository root, enter this project directory:
 
 ```powershell
-git switch example-project
 cd examples
 ```
 
@@ -21,13 +20,57 @@ uv sync --dev
 
 ## Run notebooks
 
-Start JupyterLab from this directory:
+Put your Upstox token in the ignored `examples/.env` file:
 
-```powershell
-uv run jupyter lab
+```dotenv
+UPSTOX_ACCESS_TOKEN=your_token_here
+AGENTIC_API_TOKEN=your_provider_token_here
 ```
 
-In JupyterLab, open or create a `.ipynb` notebook and choose the **Python (examples)** kernel if prompted. The environment is managed by `uv`, so packages added to this project are available to notebooks after syncing.
+Do not commit `.env` or paste the token into a notebook cell. Start JupyterLab from this directory with the environment file loaded:
+
+```powershell
+uv run --env-file .env jupyter lab
+```
+
+In JupyterLab, open or create a `.ipynb` notebook and choose the **Python (examples)** kernel if prompted. Read the token in a notebook without displaying it:
+
+```python
+import os
+
+access_token = os.environ["UPSTOX_ACCESS_TOKEN"]
+```
+
+To call the local `agentic-lib` and get a string response:
+
+```python
+import os
+from agentic_lib import generate_text
+
+answer = generate_text(
+    "Explain what an option chain is in one sentence.",
+    api_token=os.environ["AGENTIC_API_TOKEN"],
+)
+print(answer)
+```
+
+If Jupyter is already running, stop the server and relaunch it with the command above so the notebook kernel inherits the environment variable. The environment is managed by `uv`, so packages added to this project are available after syncing.
+
+## Use the local libraries
+
+The examples project uses the sibling `agentic-lib` and `upstox-lib` projects as editable dependencies. After `uv sync --dev`, they can be imported directly. For example, in a notebook:
+
+```python
+from agentic_lib import hello
+
+hello()
+```
+
+The same example is available as a runnable module:
+
+```powershell
+uv run python -m examples.agentic_lib_usage
+```
 
 To add a dependency for the examples project:
 
