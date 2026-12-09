@@ -7,7 +7,9 @@ authors = [
     { name = "AmitJain06", email = "AmitJain06@users.noreply.github.com" }
 ]
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "upstox-lib",
+]
 
 [project.scripts]
 examples = "examples:main"
@@ -21,3 +23,6 @@ dev = [
     "ipykernel>=7.4.0",
     "jupyterlab>=4.6.7",
 ]
+
+[tool.uv.sources]
+upstox-lib = { path = "../upstox-lib", editable = true }

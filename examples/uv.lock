@@ -444,6 +444,9 @@ wheels = [
 name = "examples"
 version = "0.1.0"
 source = { editable = "." }
+dependencies = [
+    { name = "upstox-lib" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -452,6 +455,7 @@ dev = [
 ]
 
 [package.metadata]
+requires-dist = [{ name = "upstox-lib", editable = "../upstox-lib" }]
 
 [package.metadata.requires-dev]
 dev = [
@@ -1673,6 +1677,11 @@ sdist = { url = "https://files.pythonhosted.org/packages/7a/29/6a1391d31cd00ff9e
 wheels = [
     { url = "https://files.pythonhosted.org/packages/0a/66/9a06c2227fedfd4919f0eaaa8b94377d9730882a7e4f95823c9a331ab5e1/tzdata-2026.6-py2.py3-none-any.whl", hash = "sha256:0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec", size = 348210, upload-time = "2026-10-28T09:57:07.276Z" },
 ]
+
+[[package]]
+name = "upstox-lib"
+version = "0.1.0"
+source = { editable = "../upstox-lib" }
 
 [[package]]
 name = "uri-template"
