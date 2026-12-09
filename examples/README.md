@@ -66,6 +66,21 @@ from agentic_lib import hello
 hello()
 ```
 
+The `indian_share_market_manager` project is also installed as an editable
+dependency. Use its business-logic entry point to get an option chain through
+Upstox:
+
+```python
+import os
+from indian_share_market_manager import get_option_chain
+
+chain = get_option_chain(
+    symbol="NIFTY50",
+    expiry="current_week",
+    api_token=os.environ["UPSTOX_ACCESS_TOKEN"],
+)
+```
+
 The same example is available as a runnable module:
 
 ```powershell
