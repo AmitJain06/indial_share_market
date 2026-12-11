@@ -81,14 +81,12 @@ def _get_json(
     return payload
 
 
-def _resolve_relative_expiry(
+def _get_option_contracts(
     instrument_key: str,
-    expiry_keyword: str,
     *,
     headers: dict[str, str],
     timeout: float,
-) -> str | None:
-    weekly, index = _RELATIVE_EXPIRIES[expiry_keyword]
+) -> list[dict[str, Any]]:
     payload = _get_json(
         _OPTION_CONTRACT_URL,
         params={"instrument_key": instrument_key},
@@ -98,18 +96,110 @@ def _resolve_relative_expiry(
     contracts = payload.get("data")
     if not isinstance(contracts, list):
         raise UpstoxAPIError("Upstox response did not contain an option-contract list")
+    return [contract for contract in contracts if isinstance(contract, dict)]
+
+
+def get_option_expiries(
+    symbol: str,
+    access_token: str,
+    *,
+    monthly_only: bool = False,
+    weekly_only: bool = False,
+    timeout: float = 15,
+) -> list[str]:
+    """Return sorted, upcoming ISO expiry dates available for an underlying."""
+    if monthly_only and weekly_only:
+        raise ValueError("monthly_only and weekly_only cannot both be true")
+    schedule = get_option_expiry_schedule(
+        symbol=symbol,
+        access_token=access_token,
+        timeout=timeout,
+    )
+    return [
+        item["expiry"]
+        for item in schedule
+        if (not monthly_only or item["type"] == "monthly")
+        and (not weekly_only or item["type"] == "weekly")
+    ]
+
+
+def get_option_expiry_schedule(
+    symbol: str,
+    access_token: str,
+    *,
+    timeout: float = 15,
+) -> list[dict[str, str]]:
+    """Return upcoming ISO expiry dates and their weekly/monthly classification."""
+    if not access_token.strip():
+        raise ValueError("access_token must not be empty")
+
+    instrument_key = _resolve_instrument_key(symbol)
+    headers = {
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {access_token.strip()}",
+    }
+    contracts = _get_option_contracts(
+        instrument_key,
+        headers=headers,
+        timeout=timeout,
+    )
+    today = date.today()
+    expiries: dict[str, str] = {}
+    for contract in contracts:
+        expiry = contract.get("expiry")
+        weekly = contract.get("weekly")
+        if not isinstance(expiry, str) or not isinstance(weekly, bool):
+            continue
+        try:
+            expiry_date = date.fromisoformat(expiry)
+        except ValueError:
+            continue
+        if expiry_date >= today:
+            expiries[expiry] = "weekly" if weekly else "monthly"
+
+    return [
+        {"expiry": expiry, "type": expiries[expiry]}
+        for expiry in sorted(expiries)
+    ]
+
+
+def _resolve_relative_expiry(
+    instrument_key: str,
+    expiry_keyword: str,
+    *,
+    headers: dict[str, str],
+    timeout: float,
+) -> str | None:
+    weekly, index = _RELATIVE_EXPIRIES[expiry_keyword]
+    contracts = _get_option_contracts(
+        instrument_key,
+        headers=headers,
+        timeout=timeout,
+    )
 
     today = date.today().isoformat()
     available_expiries = sorted(
         {
             contract["expiry"]
             for contract in contracts
-            if isinstance(contract, dict)
-            and contract.get("weekly") is weekly
+            if contract.get("weekly") is weekly
             and isinstance(contract.get("expiry"), str)
             and contract["expiry"] >= today
         }
     )
+    # BANKNIFTY and some other underlyings may have no weekly contracts. In
+    # that case, current_week means the nearest listed expiry so callers still
+    # get the closest applicable contract instead of a misleading empty result.
+    if weekly and not available_expiries and index == 0:
+        available_expiries = sorted(
+            {
+                contract["expiry"]
+                for contract in contracts
+                if isinstance(contract.get("expiry"), str)
+                and contract["expiry"] >= today
+            }
+        )
     return available_expiries[index] if len(available_expiries) > index else None
 
 
@@ -132,18 +222,34 @@ def get_option_chain(
     if not access_token.strip():
         raise ValueError("access_token must not be empty")
 
-    params = {
-        "instrument_key": _resolve_instrument_key(symbol),
-        "expiry_date": expiry.strip(),
-    }
+    instrument_key = _resolve_instrument_key(symbol)
     headers = {
         "Accept": "application/json",
         "Content-Type": "application/json",
         "Authorization": f"Bearer {access_token.strip()}",
     }
+    requested_expiry = expiry.strip().lower()
+    if requested_expiry in _RELATIVE_EXPIRIES:
+        resolved_expiry = _resolve_relative_expiry(
+            instrument_key,
+            requested_expiry,
+            headers=headers,
+            timeout=timeout,
+        )
+        if resolved_expiry is None:
+            raise UpstoxAPIError(
+                f"No upcoming option expiry matches {requested_expiry!r} for {symbol!r}"
+            )
+        expiry_date = resolved_expiry
+    else:
+        try:
+            expiry_date = date.fromisoformat(expiry.strip()).isoformat()
+        except ValueError as exc:
+            raise ValueError("expiry must be YYYY-MM-DD or a supported relative expiry") from exc
+
     payload = _get_json(
         _OPTION_CHAIN_URL,
-        params=params,
+        params={"instrument_key": instrument_key, "expiry_date": expiry_date},
         headers=headers,
         timeout=timeout,
     )
@@ -151,28 +257,4 @@ def get_option_chain(
     if not isinstance(data, list):
         raise UpstoxAPIError("Upstox response did not contain an option-chain list")
 
-    # Some successful responses return no rows for relative expiry keywords.
-    # Resolve the keyword through the option-contract endpoint and retry once
-    # with the concrete expiry date returned by Upstox.
-    keyword = expiry.strip().lower()
-    if not data and keyword in _RELATIVE_EXPIRIES:
-        resolved_expiry = _resolve_relative_expiry(
-            params["instrument_key"],
-            keyword,
-            headers=headers,
-            timeout=timeout,
-        )
-        if resolved_expiry is not None:
-            payload = _get_json(
-                _OPTION_CHAIN_URL,
-                params={
-                    "instrument_key": params["instrument_key"],
-                    "expiry_date": resolved_expiry,
-                },
-                headers=headers,
-                timeout=timeout,
-            )
-            data = payload.get("data")
-            if not isinstance(data, list):
-                raise UpstoxAPIError("Upstox response did not contain an option-chain list")
     return data

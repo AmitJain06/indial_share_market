@@ -1,6 +1,8 @@
 # Indian Share Market API
 
-FastAPI service for exposing the repository's business logic over HTTP.
+FastAPI service for exposing the repository's business logic over HTTP. The
+chat endpoint sends the full conversation history to `indian_share_market_manager`,
+which calls the configured LLM provider.
 
 ## Configure the environment
 
@@ -8,21 +10,34 @@ Put local API credentials in this project's ignored `.env` file. For Upstox, add
 
 ```dotenv
 UPSTOX_ACCESS_TOKEN=your_upstox_access_token
+AGENTIC_API_TOKEN=your_llm_provider_token
 ```
 
-Do not commit `.env` or put credentials in source files.
+`AGENTIC_API_TOKEN` is required for chat. Gemini is the default provider. You
+can optionally set `AGENTIC_MODEL` and `AGENTIC_BASE_URL` in `.env` to select a
+different OpenAI-compatible model and endpoint. For OpenAI, set
+`AGENTIC_MODEL` to the model you want and leave `AGENTIC_BASE_URL` empty.
+For max-pain questions, configure `UPSTOX_ACCESS_TOKEN`; the chat manager fetches
+the option chain and calculates the strike with the lowest aggregate intrinsic
+value from call and put open interest. It defaults to NIFTY 50 and the current
+week when the symbol or expiry is omitted.
+
+Do not commit `.env` or put credentials in source files. The browser sends chat
+messages to this server; the server adds the token when it calls the provider.
 
 ## Run locally
 
-From this directory, sync dependencies and start the development server with the environment loaded:
+From this directory, sync dependencies and start the development server with the environment loaded. Use Uvicorn's reload command so edits in the sibling manager and Upstox library projects are picked up too:
 
 ```powershell
 uv sync
-uv run --env-file .env fastapi dev
+uv run --env-file .env uvicorn indian_share_market_api.main:app --reload --reload-dir src --reload-dir ../indian_share_market_manager/src --reload-dir ../upstox-lib/src
 ```
 
 The API runs at `http://127.0.0.1:8000`. Interactive API documentation is at
-`http://127.0.0.1:8000/docs`; the health endpoint is `/health`.
+`http://127.0.0.1:8000/docs`; the health endpoint is `/health`. The chat route
+is `POST /api/chat` with a JSON body containing a `messages` array of
+`{ "role": "user" | "assistant", "content": "..." }` objects.
 
 To start the production server locally, use:
 

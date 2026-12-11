@@ -15,3 +15,18 @@ html, body { width: 100%; min-width: 320px; min-height: 100%; margin: 0; }
 body { min-height: 100vh; }
 button, textarea { font-family: inherit; }
 button { -webkit-tap-highlight-color: transparent; }
+
+.bubble markdown { display: block; }
+.bubble markdown > :first-child { margin-top: 0; }
+.bubble markdown > :last-child { margin-bottom: 0; }
+.bubble markdown p { margin: 0 0 0.65em; }
+.bubble markdown ul, .bubble markdown ol { margin: 0.45em 0; padding-left: 1.5em; }
+.bubble markdown li + li { margin-top: 0.2em; }
+.bubble markdown blockquote { margin: 0.6em 0; padding-left: 0.8em; border-left: 3px solid #cbd9cc; color: #64746a; }
+.bubble markdown a { color: #326b49; text-decoration: underline; }
+.bubble markdown code { padding: 0.1em 0.3em; border-radius: 4px; background: #edf1ed; font-family: Consolas, monospace; font-size: 0.92em; }
+.bubble markdown pre { overflow-x: auto; padding: 0.8em; border-radius: 7px; background: #edf1ed; }
+.bubble markdown pre code { padding: 0; background: transparent; }
+.bubble markdown table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: 0.92em; }
+.bubble markdown th, .bubble markdown td { padding: 0.35em 0.55em; border: 1px solid #dce4dd; text-align: left; white-space: nowrap; }
+.bubble markdown th { background: #edf3ed; font-weight: 700; }

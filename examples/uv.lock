@@ -606,11 +606,15 @@ name = "indian-share-market-manager"
 version = "0.1.0"
 source = { editable = "../indian_share_market_manager" }
 dependencies = [
+    { name = "agentic-lib" },
     { name = "upstox-lib" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "upstox-lib", editable = "../upstox-lib" }]
+requires-dist = [
+    { name = "agentic-lib", editable = "../agentic-lib" },
+    { name = "upstox-lib", editable = "../upstox-lib" },
+]
 
 [[package]]
 name = "ipykernel"
