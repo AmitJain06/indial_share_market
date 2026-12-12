@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import csv
 from datetime import date, timedelta
+from io import StringIO
 import json
 import logging
 import re
@@ -55,8 +57,11 @@ Option Greeks are reported from the long-option perspective, so reverse their
 signs for short legs when discussing the position. Do not claim a net iron-fly
 Greek without the wing strikes.
 The chain tool result also includes a server-calculated max-pain value based on
-all returned call and put open interest. For option-chain requests, format
-returned strikes as a readable Markdown table."""
+the full Upstox chain, even though its CSV contains only a window around ATM.
+The default window is 10 strikes on each side of ATM. If the user asks for
+more strikes or the requested analysis needs a wider range, request a larger
+strikes_each_side value. For option-chain requests, format the returned CSV
+rows as a readable Markdown table."""
 
 SUPPORTED_SYMBOLS = {
     "NIFTY50": ("NIFTY50", "NIFTY", "NIFTY 50"),
@@ -120,8 +125,11 @@ _CHAIN_TOOL = {
         "name": "get_option_chain",
         "description": (
             "Fetch the Upstox option chain for the symbol and one exact expiry "
-            "date from the previously returned expiry schedule. The expiry must "
-            "be YYYY-MM-DD; relative names are not accepted."
+            "date from the previously returned expiry schedule. Returns a "
+            "compact CSV of strikes around ATM (10 on either side by default). "
+            "Increase strikes_each_side when the user requests a wider range. "
+            "Max pain is calculated from the full chain. The expiry must be "
+            "YYYY-MM-DD; relative names are not accepted."
         ),
         "parameters": {
             "type": "object",
@@ -135,6 +143,16 @@ _CHAIN_TOOL = {
                     "pattern": "^20\\d{2}-\\d{2}-\\d{2}$",
                     "description": "Exact ISO date listed by get_option_expiry_schedule.",
                 },
+                "strikes_each_side": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100,
+                    "default": 10,
+                    "description": (
+                        "How many listed strikes to include below and above ATM. "
+                        "Defaults to 10; increase only when a wider chain is needed."
+                    ),
+                }
             },
             "required": ["symbol", "expiry"],
         },
@@ -178,6 +196,20 @@ def _normalize_symbol(value: Any) -> str:
         raise ValueError(
             f"Unsupported symbol {value!r}; use one of {', '.join(SUPPORTED_SYMBOLS)}."
         ) from exc
+
+
+def _strikes_each_side(value: Any) -> int:
+    if value is None:
+        return 10
+    if isinstance(value, bool):
+        raise ValueError("strikes_each_side must be an integer from 0 to 100")
+    try:
+        count = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("strikes_each_side must be an integer from 0 to 100") from exc
+    if str(value).strip() not in {str(count), f"{count}.0"} or not 0 <= count <= 100:
+        raise ValueError("strikes_each_side must be an integer from 0 to 100")
+    return count
 
 
 def _tool_arguments(tool_call: Any) -> dict[str, Any]:
@@ -262,12 +294,20 @@ def _append_tool_result(
     call_id: str,
     result: Any,
 ) -> None:
+    if (
+        name == "get_option_chain"
+        and isinstance(result, Mapping)
+        and isinstance(result.get("option_chain_csv"), str)
+    ):
+        content = _serialized_chain_result(result)
+    else:
+        content = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
     messages.append(
         {
             "role": "tool",
             "tool_call_id": call_id,
             "name": name,
-            "content": json.dumps(result, ensure_ascii=False, separators=(",", ":")),
+            "content": content,
         }
     )
 
@@ -296,6 +336,7 @@ def _chain_result(
     expiry: str,
     upstox_token: str,
     expiry_schedule: Mapping[str, Sequence[Mapping[str, str]]],
+    strikes_each_side: int = 10,
 ) -> dict[str, Any]:
     try:
         parsed_expiry = date.fromisoformat(expiry)
@@ -365,43 +406,78 @@ def _chain_result(
             },
         }
 
-    atm_row = (
-        min(
-            (row for row in chain if row.get("strike_price") is not None),
-            key=lambda row: abs(float(row["strike_price"]) - float(spot)),
-        )
-        if spot is not None
-        else None
+    strike_rows = sorted(
+        (row for row in chain if row.get("strike_price") is not None),
+        key=lambda row: float(row["strike_price"]),
     )
+    if spot is not None:
+        atm_index = min(
+            range(len(strike_rows)),
+            key=lambda index: abs(
+                float(strike_rows[index]["strike_price"]) - float(spot)
+            ),
+        )
+    else:
+        atm_index = (len(strike_rows) - 1) // 2
+    first_index = max(0, atm_index - strikes_each_side)
+    last_index = min(len(strike_rows), atm_index + strikes_each_side + 1)
+    selected_rows = strike_rows[first_index:last_index]
+
+    # CSV avoids repeating nested JSON keys for every strike. Blank cells mean
+    # Upstox did not return a value for that field.
+    csv_buffer = StringIO()
+    csv_writer = csv.writer(csv_buffer, lineterminator="\n")
+    csv_writer.writerow(
+        [
+            "strike",
+            "ce_ltp", "ce_bid", "ce_ask", "ce_bid_qty", "ce_ask_qty",
+            "ce_oi", "ce_volume", "ce_delta", "ce_gamma", "ce_theta",
+            "ce_vega", "ce_iv", "ce_pop",
+            "pe_ltp", "pe_bid", "pe_ask", "pe_bid_qty", "pe_ask_qty",
+            "pe_oi", "pe_volume", "pe_delta", "pe_gamma", "pe_theta",
+            "pe_vega", "pe_iv", "pe_pop",
+        ]
+    )
+    for row in selected_rows:
+        values: list[Any] = [row.get("strike_price")]
+        for side in ("call", "put"):
+            summary = option_summary(row, side)
+            values.extend(
+                [
+                    summary["ltp"],
+                    summary["bid_price"],
+                    summary["ask_price"],
+                    summary["bid_qty"],
+                    summary["ask_qty"],
+                    summary["oi"],
+                    summary["volume"],
+                    *(summary["greeks"][key] for key in (
+                        "delta", "gamma", "theta", "vega", "iv", "pop"
+                    )),
+                ]
+            )
+        csv_writer.writerow(values)
+
     return {
         "source": "Upstox",
         "symbol": symbol,
         "expiry": actual_expiry,
         "expiry_type": schedule_type,
         "spot_price": spot,
-        "atm_options": (
-            {
-                "strike_price": atm_row.get("strike_price"),
-                "call": option_summary(atm_row, "call"),
-                "put": option_summary(atm_row, "put"),
-            }
-            if atm_row
-            else None
-        ),
+        "atm_strike": strike_rows[atm_index].get("strike_price") if strike_rows else None,
         "max_pain": max_pain_strikes[0] if len(max_pain_strikes) == 1 else max_pain_strikes,
         "max_pain_total_payout": minimum,
-        "option_chain": [
-            {
-                "strike_price": row.get("strike_price"),
-                "call": {
-                    **option_summary(row, "call"),
-                },
-                "put": {
-                    **option_summary(row, "put"),
-                },
-            }
-            for row in chain
-        ],
+        "window": {
+            "strikes_each_side": strikes_each_side,
+            "strike_count": len(selected_rows),
+            "available_strike_count": len(strike_rows),
+        },
+        "option_chain_format": (
+            "CSV columns: strike, then CE and PE ltp, bid, ask, bid_qty, ask_qty, "
+            "oi, volume, delta, gamma, theta, vega, iv, pop; blank cells mean "
+            "the provider returned no value."
+        ),
+        "option_chain_csv": csv_buffer.getvalue(),
     }
 
 
@@ -631,7 +707,7 @@ def _ollama_final_answer(
         "The application fetched this trusted live Upstox data. Answer the "
         "user using only these values, state the symbol and exact expiry, and "
         "do not claim this is a price prediction:\n"
-        + json.dumps(market_data, ensure_ascii=False, separators=(",", ":"))
+        + _serialized_chain_result(market_data)
     )
     final_messages.insert(1, {"role": "system", "content": data_instruction})
     completion = client.complete(final_messages)
@@ -639,6 +715,41 @@ def _ollama_final_answer(
     if not answer:
         raise MarketDataError("Ollama returned no answer for the fetched market data.")
     return answer
+
+
+def _serialized_chain_result(market_data: Mapping[str, Any]) -> str:
+    metadata = {
+        key: value for key, value in market_data.items() if key != "option_chain_csv"
+    }
+    return (
+        json.dumps(metadata, ensure_ascii=False, separators=(",", ":"))
+        + "\noption_chain_csv:\n"
+        + str(market_data.get("option_chain_csv", ""))
+    )
+
+
+def _requested_window_size(messages: Sequence[Mapping[str, Any]]) -> int:
+    latest_user = next(
+        (
+            str(message.get("content", ""))
+            for message in reversed(messages)
+            if message.get("role") == "user"
+        ),
+        "",
+    )
+    requested = re.search(
+        r"(?:\+/-|±)\s*(\d{1,3})\s*strikes?|"
+        r"(\d{1,3})\s*strikes?\s*(?:each side|on each side|either side|above and below)",
+        latest_user,
+        re.IGNORECASE,
+    )
+    if requested:
+        return min(100, int(next(group for group in requested.groups() if group)))
+    if re.search(r"\b(?:full|all)\s+(?:option\s+)?chain\b", latest_user, re.I):
+        return 100
+    if re.search(r"\b(?:more strikes|wider range|expand the range)\b", latest_user, re.I):
+        return 20
+    return 10
 
 
 def _single_tool_call(
@@ -744,6 +855,7 @@ def _market_data_response(
                         expiry=expiry,
                         upstox_token=upstox_token,
                         expiry_schedule={symbol: schedule["expiries"]},
+                        strikes_each_side=_requested_window_size(messages),
                     )
                     if result.get("error"):
                         raise MarketDataError(result["error"])
@@ -800,16 +912,30 @@ def _market_data_response(
                 continue
 
             expiry = arguments.get("expiry")
+            try:
+                window_size = _strikes_each_side(arguments.get("strikes_each_side"))
+            except ValueError as exc:
+                _append_tool_result(
+                    messages,
+                    name=name,
+                    call_id=call_id,
+                    result={"error": str(exc)},
+                )
+                retry_requested = True
+                continue
             logger.info(
-                "LLM selected option-chain expiry: symbol=%s expiry=%s",
+                "LLM selected option-chain request: symbol=%s expiry=%s "
+                "strikes_each_side=%d",
                 selected_symbol,
                 expiry,
+                window_size,
             )
             result = _chain_result(
                 symbol=selected_symbol,
                 expiry=expiry,
                 upstox_token=upstox_token,
                 expiry_schedule={symbol: schedule["expiries"]},
+                strikes_each_side=window_size,
             )
             _append_tool_result(messages, name=name, call_id=call_id, result=result)
             if result.get("error") and result.get("retryable", True):
