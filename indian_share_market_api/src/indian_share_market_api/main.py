@@ -80,9 +80,20 @@ def chat(request: ChatRequest) -> ChatResponse:
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except MarketDataError as exc:
-        logger.exception("Upstox market-data lookup failed")
+        logger.exception("Market-data workflow failed")
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except Exception as exc:
+        upstream_response = getattr(exc, "response", None)
+        if upstream_response is not None:
+            try:
+                response_body = upstream_response.text[:4000]
+            except Exception:
+                response_body = "<response body unavailable>"
+            logger.error(
+                "LLM provider returned HTTP %s: %s",
+                getattr(upstream_response, "status_code", "unknown"),
+                response_body,
+            )
         logger.exception("LLM chat completion failed")
         raise HTTPException(
             status_code=502,

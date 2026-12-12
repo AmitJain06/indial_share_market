@@ -17,6 +17,24 @@ AGENTIC_API_TOKEN=your_llm_provider_token
 can optionally set `AGENTIC_MODEL` and `AGENTIC_BASE_URL` in `.env` to select a
 different OpenAI-compatible model and endpoint. For OpenAI, set
 `AGENTIC_MODEL` to the model you want and leave `AGENTIC_BASE_URL` empty.
+
+To use Ollama, set `AGENTIC_BASE_URL` to its OpenAI-compatible endpoint and
+`AGENTIC_MODEL` to the exact tag returned by `ollama list`. For example, if
+Ollama lists `qwen2.5:3b`:
+
+```dotenv
+AGENTIC_API_TOKEN=ollama
+AGENTIC_BASE_URL=http://127.0.0.1:11434/v1
+AGENTIC_MODEL=qwen2.5:3b
+```
+
+The API uses Ollama's prompt-driven tool calling because its OpenAI-compatible
+endpoint does not support `tool_choice`. Use a model with tool-calling support;
+the market-data flow retries once with a direct tool-call instruction. If the
+model still skips the chain call, the API resolves the requested expiry from
+the conversation, validates it against Upstox's schedule, fetches the chain,
+and asks the model to explain only the returned data.
+
 For max-pain questions, configure `UPSTOX_ACCESS_TOKEN`; the chat manager fetches
 the option chain and calculates the strike with the lowest aggregate intrinsic
 value from call and put open interest. It defaults to NIFTY 50 and the current

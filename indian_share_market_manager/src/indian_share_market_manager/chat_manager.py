@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import date
+from datetime import date, timedelta
 import json
 import logging
 import re
 from typing import Any
+from urllib.parse import urlparse
 
 from agentic_lib import DEFAULT_GEMINI_MODEL, GEMINI_BASE_URL, AgenticClient
 
@@ -190,6 +191,21 @@ def _tool_arguments(tool_call: Any) -> dict[str, Any]:
     return arguments
 
 
+def _model_dump_mapping(value: Any) -> dict[str, Any]:
+    """Dump an SDK model while retaining provider-specific extra fields."""
+    if isinstance(value, Mapping):
+        return dict(value)
+    dump = getattr(value, "model_dump", None)
+    if callable(dump):
+        try:
+            result = dump(exclude_none=True)
+        except TypeError:
+            result = dump()
+        if isinstance(result, Mapping):
+            return dict(result)
+    return {}
+
+
 def _record_tool_call(
     messages: list[dict[str, Any]],
     assistant_message: Any,
@@ -217,21 +233,25 @@ def _record_tool_calls(
         arguments = _tool_arguments(tool_call)
         arguments_json = json.dumps(arguments, separators=(",", ":"))
         call_id = tool_call.id or f"market_tool_{call_number}_{index}"
-        serialized_calls.append(
-            {
-                "id": call_id,
-                "type": "function",
-                "function": {"name": name, "arguments": arguments_json},
-            }
+        serialized_call = _model_dump_mapping(tool_call)
+        serialized_function = _model_dump_mapping(tool_call.function)
+        serialized_function.update(
+            {"name": name, "arguments": arguments_json}
         )
+        serialized_call.update(
+            {"id": call_id, "type": "function", "function": serialized_function}
+        )
+        serialized_calls.append(serialized_call)
         recorded.append((name, arguments, call_id))
-    messages.append(
+    serialized_message = _model_dump_mapping(assistant_message)
+    serialized_message.update(
         {
             "role": "assistant",
             "content": _assistant_text(assistant_message) or "[TOOL CALL]",
             "tool_calls": serialized_calls,
         }
     )
+    messages.append(serialized_message)
     return recorded
 
 
@@ -431,19 +451,217 @@ def _strip_thought_blocks(response: str) -> str:
     return response
 
 
+def _uses_ollama(base_url: str | None) -> bool:
+    if not base_url:
+        return False
+    endpoint = urlparse(base_url)
+    hostname = endpoint.hostname or ""
+    try:
+        port = endpoint.port
+    except ValueError:
+        port = None
+    return port == 11434 or "ollama" in hostname.casefold()
+
+
+def _tool_reminder_messages(
+    messages: Sequence[Mapping[str, Any]], expected_name: str
+) -> list[dict[str, Any]]:
+    """Strengthen the tool instruction for providers without forced tool choice."""
+    retry_messages = [dict(message) for message in messages]
+    reminder = (
+        f"For this live market-data request, call the {expected_name} function "
+        "now. Do not answer from memory or write a natural-language response "
+        "instead of making the function call."
+    )
+    for message in retry_messages:
+        if message.get("role") == "system":
+            message["content"] = f"{message.get('content', '')}\n\n{reminder}"
+            break
+    else:
+        retry_messages.insert(0, {"role": "system", "content": reminder})
+    return retry_messages
+
+
+def _ollama_expiry_from_schedule(
+    messages: Sequence[Mapping[str, Any]],
+    expiries: Sequence[Mapping[str, str]],
+) -> str:
+    """Resolve common natural-language expiry requests against Upstox dates."""
+    user_messages = [
+        str(message.get("content", ""))
+        for message in messages
+        if message.get("role") == "user"
+    ]
+    if not user_messages:
+        raise MarketDataError("Could not determine the requested option expiry.")
+
+    selector_pattern = re.compile(
+        r"\b(?:this|current|next|following|upcoming)\s+(?:week|month|expiry)\b|"
+        r"\b(?:current|next)_week\b|"
+        r"\b(?:weekly|monthly)\b|\b20\d{2}-\d{2}-\d{2}\b|"
+        r"\b\d{1,2}(?:st|nd|rd|th)?\s*[- ]?"
+        r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b|"
+        r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|"
+        r"jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|"
+        r"nov(?:ember)?|dec(?:ember)?)\b",
+        re.IGNORECASE,
+    )
+    query = user_messages[-1]
+    if not selector_pattern.search(query):
+        query = next(
+            (text for text in reversed(user_messages[:-1]) if selector_pattern.search(text)),
+            query,
+        )
+    normalized = query.casefold()
+    available = [
+        (date.fromisoformat(item["expiry"]), item.get("type", ""))
+        for item in expiries
+        if item.get("expiry")
+    ]
+    if not available:
+        raise MarketDataError("Upstox returned no upcoming expiry dates.")
+
+    exact_date = re.search(r"\b20\d{2}-\d{2}-\d{2}\b", query)
+    if exact_date:
+        requested = exact_date.group(0)
+        if any(expiry.isoformat() == requested for expiry, _ in available):
+            return requested
+        raise MarketDataError(
+            f"Expiry {requested} is not in the current Upstox expiry schedule."
+        )
+
+    day_month = re.search(
+        r"\b(\d{1,2})(?:st|nd|rd|th)?\s*[- ]?"
+        r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*\b",
+        normalized,
+    )
+    month_names = {
+        "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+        "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+    }
+    if day_month:
+        day = int(day_month.group(1))
+        month = month_names[day_month.group(2)[:3]]
+        matches = [
+            expiry for expiry, _ in available
+            if expiry.day == day and expiry.month == month
+        ]
+        if matches:
+            return min(matches).isoformat()
+        raise MarketDataError(
+            f"No listed expiry matches {day} {day_month.group(2)}."
+        )
+
+    month_match = re.search(
+        r"\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|"
+        r"jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|"
+        r"nov(?:ember)?|dec(?:ember)?)\b",
+        normalized,
+    )
+    if month_match:
+        month = month_names[month_match.group(1)[:3]]
+        year_match = re.search(r"\b(20\d{2})\b", query)
+        year = int(year_match.group(1)) if year_match else None
+        matches = [
+            expiry
+            for expiry, kind in available
+            if expiry.month == month
+            and (year is None or expiry.year == year)
+            and kind == "monthly"
+        ]
+        if matches:
+            return min(matches).isoformat()
+        raise MarketDataError(
+            f"No monthly expiry for {month_match.group(1)} appears in the "
+            "current Upstox expiry schedule."
+        )
+
+    today = date.today()
+    if re.search(r"\bnext\s+week\b|\bnext_week\b", normalized):
+        target = today + timedelta(days=7)
+        matches = [
+            expiry for expiry, kind in available
+            if kind == "weekly"
+            and (expiry.isocalendar().year, expiry.isocalendar().week)
+            == (target.isocalendar().year, target.isocalendar().week)
+        ]
+        if matches:
+            return min(matches).isoformat()
+        raise MarketDataError("No weekly expiry is listed for next calendar week.")
+
+    if re.search(r"\b(?:this|current)\s+week\b|\bcurrent_week\b", normalized):
+        matches = [
+            expiry for expiry, kind in available
+            if kind == "weekly"
+            and (expiry.isocalendar().year, expiry.isocalendar().week)
+            == (today.isocalendar().year, today.isocalendar().week)
+        ]
+        if matches:
+            return min(matches).isoformat()
+        raise MarketDataError("No weekly expiry is listed for this calendar week.")
+
+    if re.search(r"\bnext\s+month\b", normalized):
+        next_month = (today.replace(day=1) + timedelta(days=32)).replace(day=1)
+        matches = [
+            expiry for expiry, kind in available
+            if kind == "monthly"
+            and (expiry.year, expiry.month) == (next_month.year, next_month.month)
+        ]
+        if matches:
+            return min(matches).isoformat()
+        raise MarketDataError("No monthly expiry is listed for next calendar month.")
+
+    if re.search(r"\b(?:monthly|month(?:ly)?\s+expiry)\b", normalized):
+        matches = [expiry for expiry, kind in available if kind == "monthly"]
+    else:
+        matches = [expiry for expiry, kind in available if kind == "weekly"]
+    if not matches:
+        matches = [expiry for expiry, _ in available]
+    return min(matches).isoformat()
+
+
+def _ollama_final_answer(
+    client: AgenticClient,
+    messages: Sequence[Mapping[str, Any]],
+    market_data: Mapping[str, Any],
+) -> str:
+    """Ask Ollama to explain verified data after application-side tool execution."""
+    final_messages = [dict(message) for message in messages]
+    data_instruction = (
+        "The application fetched this trusted live Upstox data. Answer the "
+        "user using only these values, state the symbol and exact expiry, and "
+        "do not claim this is a price prediction:\n"
+        + json.dumps(market_data, ensure_ascii=False, separators=(",", ":"))
+    )
+    final_messages.insert(1, {"role": "system", "content": data_instruction})
+    completion = client.complete(final_messages)
+    answer = _assistant_text(completion.choices[0].message)
+    if not answer:
+        raise MarketDataError("Ollama returned no answer for the fetched market data.")
+    return answer
+
+
 def _single_tool_call(
     client: AgenticClient,
     messages: list[dict[str, Any]],
     tool: dict[str, Any],
     expected_name: str,
+    *,
+    supports_tool_choice: bool = True,
 ) -> tuple[Any, Any]:
-    completion = client.complete(
-        messages,
-        tools=[tool],
-        tool_choice="required",
-    )
+    options: dict[str, Any] = {"tools": [tool]}
+    if supports_tool_choice:
+        options["tool_choice"] = "required"
+    completion = client.complete(messages, **options)
     assistant_message = completion.choices[0].message
     tool_calls = assistant_message.tool_calls or []
+    if not tool_calls and not supports_tool_choice:
+        completion = client.complete(
+            _tool_reminder_messages(messages, expected_name),
+            tools=[tool],
+        )
+        assistant_message = completion.choices[0].message
+        tool_calls = assistant_message.tool_calls or []
     if not tool_calls:
         raise MarketDataError(
             f"The LLM did not call the required {expected_name} market-data tool."
@@ -460,12 +678,15 @@ def _market_data_response(
     client: AgenticClient,
     messages: list[dict[str, Any]],
     upstox_token: str,
+    *,
+    supports_tool_choice: bool = True,
 ) -> str:
     assistant_message, tool_call = _single_tool_call(
         client,
         messages,
         _SCHEDULE_TOOL,
         "get_option_expiry_schedule",
+        supports_tool_choice=supports_tool_choice,
     )
     symbol = _normalize_symbol(_tool_arguments(tool_call).get("symbol"))
     schedule_call_number = len(messages)
@@ -486,25 +707,47 @@ def _market_data_response(
 
     # The model sees the actual schedule before it chooses one or more dates.
     for attempt in range(6):
-        completion = client.complete(
-            messages,
-            tools=[_CHAIN_TOOL],
-            tool_choice="auto",
-        )
+        chain_options: dict[str, Any] = {"tools": [_CHAIN_TOOL]}
+        if supports_tool_choice:
+            chain_options["tool_choice"] = "auto"
+        completion = client.complete(messages, **chain_options)
         assistant_message = completion.choices[0].message
         tool_calls = assistant_message.tool_calls or []
         if not tool_calls:
             response = _assistant_text(assistant_message)
-            if response:
+            if response and supports_tool_choice:
                 return response
-            completion = client.complete(
-                messages,
-                tools=[_CHAIN_TOOL],
-                tool_choice="required",
-            )
+            if supports_tool_choice:
+                chain_options["tool_choice"] = "required"
+                completion = client.complete(messages, **chain_options)
+            else:
+                completion = client.complete(
+                    _tool_reminder_messages(messages, "get_option_chain"),
+                    tools=[_CHAIN_TOOL],
+                )
             assistant_message = completion.choices[0].message
             tool_calls = assistant_message.tool_calls or []
             if not tool_calls:
+                if not supports_tool_choice:
+                    expiry = _ollama_expiry_from_schedule(
+                        messages,
+                        schedule["expiries"],
+                    )
+                    logger.info(
+                        "Ollama omitted option-chain tool call; application "
+                        "selected scheduled expiry: symbol=%s expiry=%s",
+                        symbol,
+                        expiry,
+                    )
+                    result = _chain_result(
+                        symbol=symbol,
+                        expiry=expiry,
+                        upstox_token=upstox_token,
+                        expiry_schedule={symbol: schedule["expiries"]},
+                    )
+                    if result.get("error"):
+                        raise MarketDataError(result["error"])
+                    return _ollama_final_answer(client, messages, result)
                 continue
 
         recorded_calls = _record_tool_calls(
@@ -619,6 +862,7 @@ def generate_chat_response(
         raise ValueError("chat_history must contain a user message")
 
     needs_market_data = _needs_market_data_tools(messages)
+    supports_tool_choice = not _uses_ollama(base_url)
     system_message = SYSTEM_INSTRUCTIONS
     if needs_market_data:
         if not upstox_access_token or not upstox_access_token.strip():
@@ -637,8 +881,16 @@ def generate_chat_response(
         base_url=base_url,
     ) as client:
         if needs_market_data:
-            logger.info("Starting LLM-driven Upstox expiry and option-chain lookup")
-            return _market_data_response(client, messages, upstox_access_token)
+            logger.info(
+                "Starting LLM-driven Upstox lookup (provider=%s)",
+                "Ollama" if not supports_tool_choice else "standard",
+            )
+            return _market_data_response(
+                client,
+                messages,
+                upstox_access_token,
+                supports_tool_choice=supports_tool_choice,
+            )
         completion = client.complete(messages)
 
     return _assistant_text(completion.choices[0].message)
