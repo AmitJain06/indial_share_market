@@ -7,11 +7,15 @@ name = "agentic-lib"
 version = "0.1.0"
 source = { editable = "../agentic-lib" }
 dependencies = [
+    { name = "observability-lib" },
     { name = "openai" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "openai", specifier = ">=3.66.0" }]
+requires-dist = [
+    { name = "observability-lib", editable = "../observability-lib" },
+    { name = "openai", specifier = ">=3.66.0" },
+]
 
 [[package]]
 name = "annotated-types"
@@ -238,12 +242,14 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "agentic-lib" },
+    { name = "observability-lib" },
     { name = "upstox-lib" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "agentic-lib", editable = "../agentic-lib" },
+    { name = "observability-lib", editable = "../observability-lib" },
     { name = "upstox-lib", editable = "../upstox-lib" },
 ]
 
@@ -344,6 +350,19 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/5d/56/9d34c6a580f010259c136a1354d0e51cbe1293aef4def5f6c42347c73727/jiter-0.19.0-graalpy313-graalpy253_313_native-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:42efe1a711c0745b6098b8bff931b0a2e7fff36098cbc2dc16b76497f1cbe834", size = 300134, upload-time = "2026-11-06T15:03:30.774Z" },
     { url = "https://files.pythonhosted.org/packages/e7/b7/dd4360ad780ea1455ff2607b43cd9fcd0fd785ae366c8a632785010e92ff/jiter-0.19.0-graalpy313-graalpy253_313_native-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:2c82005ee84b348cee72a8df6672b5d6c9fe9db4b81c98b84a28155d447d2348", size = 300943, upload-time = "2026-11-06T15:03:32.042Z" },
 ]
+
+[[package]]
+name = "observability-lib"
+version = "0.1.0"
+source = { editable = "../observability-lib" }
+
+[package.metadata]
+requires-dist = [
+    { name = "opentelemetry-api", marker = "extra == 'otel'", specifier = ">=1.30.0" },
+    { name = "opentelemetry-exporter-otlp-proto-http", marker = "extra == 'otel'", specifier = ">=1.30.0" },
+    { name = "opentelemetry-sdk", marker = "extra == 'otel'", specifier = ">=1.30.0" },
+]
+provides-extras = ["otel"]
 
 [[package]]
 name = "openai"
@@ -545,11 +564,15 @@ name = "upstox-lib"
 version = "0.1.0"
 source = { editable = "../upstox-lib" }
 dependencies = [
+    { name = "observability-lib" },
     { name = "requests" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "requests", specifier = ">=2.34.2" }]
+requires-dist = [
+    { name = "observability-lib", editable = "../observability-lib" },
+    { name = "requests", specifier = ">=2.34.2" },
+]
 
 [[package]]
 name = "urllib3"

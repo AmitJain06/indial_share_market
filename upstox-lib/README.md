@@ -1,5 +1,11 @@
 # upstox-lib
 
+The option-chain HTTP requests use the repository's shared
+`observability-lib` API hook when telemetry is enabled. In the FastAPI app,
+the manager adds tool spans above these provider request spans. Configure
+`OBSERVABILITY_ENABLED` and the OTLP endpoint in the consuming app; see
+`../observability-lib/README.md`.
+
 Small Upstox API helpers for option expiry discovery and option-chain retrieval.
 
 ```python

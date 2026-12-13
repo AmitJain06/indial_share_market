@@ -11,6 +11,7 @@ dependencies = [
     "agentic-lib",
     "indian-share-market-manager",
     "upstox-lib",
+    "observability-lib[otel]",
 ]
 
 [project.scripts]
@@ -30,3 +31,4 @@ dev = [
 agentic-lib = { path = "../agentic-lib", editable = true }
 upstox-lib = { path = "../upstox-lib", editable = true }
 indian-share-market-manager = { path = "../indian_share_market_manager", editable = true }
+observability-lib = { path = "../observability-lib", editable = true }

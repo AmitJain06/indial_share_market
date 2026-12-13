@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from datetime import date
 from typing import Any
+from urllib.parse import urlparse
 
 import requests
+from observability_lib import telemetry
 
 
 _OPTION_CHAIN_URL = "https://api.upstox.com/v2/option/chain"
@@ -59,20 +61,30 @@ def _get_json(
     headers: dict[str, str],
     timeout: float,
 ) -> dict[str, Any]:
-    try:
-        response = requests.get(url, params=params, headers=headers, timeout=timeout)
-        response.raise_for_status()
-        payload = response.json()
-    except requests.HTTPError as exc:
-        details = exc.response.text if exc.response is not None else str(exc)
-        status_code = exc.response.status_code if exc.response is not None else "error"
-        raise UpstoxAPIError(
-            f"Upstox request failed with HTTP {status_code}: {details}"
-        ) from exc
-    except requests.exceptions.JSONDecodeError as exc:
-        raise UpstoxAPIError("Upstox returned invalid JSON") from exc
-    except requests.RequestException as exc:
-        raise UpstoxAPIError(f"Could not complete the Upstox request: {exc}") from exc
+    parsed_url = urlparse(url)
+    with telemetry.api_call(
+        "upstox",
+        "http.request",
+        attributes={
+            "http.request.method": "GET",
+            "url.path": parsed_url.path,
+        },
+    ) as span:
+        try:
+            response = requests.get(url, params=params, headers=headers, timeout=timeout)
+            span.set_attribute("http.response.status_code", response.status_code)
+            response.raise_for_status()
+            payload = response.json()
+        except requests.HTTPError as exc:
+            details = exc.response.text if exc.response is not None else str(exc)
+            status_code = exc.response.status_code if exc.response is not None else "error"
+            raise UpstoxAPIError(
+                f"Upstox request failed with HTTP {status_code}: {details}"
+            ) from exc
+        except requests.exceptions.JSONDecodeError as exc:
+            raise UpstoxAPIError("Upstox returned invalid JSON") from exc
+        except requests.RequestException as exc:
+            raise UpstoxAPIError(f"Could not complete the Upstox request: {exc}") from exc
 
     if not isinstance(payload, dict):
         raise UpstoxAPIError("Upstox response was not a JSON object")

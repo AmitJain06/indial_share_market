@@ -33,6 +33,11 @@ can request each monthly chain; it receives ATM call/put bid and ask quotes,
 last prices, open interest, and Greeks before comparing premiums and the
 position-level trade-offs.
 
+The manager uses the shared `observability-lib` hooks for tool and named
+Upstox-operation spans. `upstox-lib` records the actual request route, status,
+and duration. See
+`../observability-lib/README.md` for environment variables and reusable hooks.
+
 ## Get an option chain
 
 The option-chain manager currently uses Upstox by default:

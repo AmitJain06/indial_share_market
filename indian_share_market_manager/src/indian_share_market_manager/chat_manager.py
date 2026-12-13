@@ -13,6 +13,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from agentic_lib import DEFAULT_GEMINI_MODEL, GEMINI_BASE_URL, AgenticClient
+from observability_lib import telemetry
 
 from .option_chain_manager import get_option_chain, get_option_expiry_schedule
 
@@ -302,6 +303,7 @@ def _append_tool_result(
         content = _serialized_chain_result(result)
     else:
         content = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+    telemetry.record_tool_result(name, call_id, content)
     messages.append(
         {
             "role": "tool",
@@ -314,7 +316,11 @@ def _append_tool_result(
 
 def _schedule_result(symbol: str, upstox_token: str) -> dict[str, Any]:
     try:
-        expiries = get_option_expiry_schedule(symbol, upstox_token)
+        with telemetry.tool_call(
+            "get_option_expiry_schedule",
+            attributes={"market.symbol": symbol},
+        ):
+            expiries = get_option_expiry_schedule(symbol, upstox_token)
     except Exception as exc:
         raise MarketDataError(
             f"Could not retrieve Upstox option expiries for {symbol}: {exc}"
@@ -363,7 +369,12 @@ def _chain_result(
 
     logger.info("Fetching Upstox option chain: symbol=%s expiry=%s", symbol, expiry)
     try:
-        chain = get_option_chain(symbol, expiry, upstox_token)
+        with telemetry.tool_call(
+            "get_option_chain",
+            attributes={"market.symbol": symbol, "market.expiry": expiry},
+        ) as tool_span:
+            chain = get_option_chain(symbol, expiry, upstox_token)
+            tool_span.set_attribute("market.option_chain.strike_count", len(chain))
     except Exception as exc:
         raise MarketDataError(
             f"Upstox option-chain request failed for {symbol} {expiry}: {exc}"

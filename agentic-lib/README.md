@@ -20,5 +20,10 @@ model name. For another OpenAI-compatible provider, pass its `base_url` and
 model name. The API token is passed explicitly and is not stored by the
 library.
 
+When `OBSERVABILITY_ENABLED=true`, the client creates one GenAI span per
+completion and records provider-reported prompt and completion token usage.
+If a provider omits usage, the span marks it unavailable rather than guessing.
+See `../observability-lib/README.md` for configuration.
+
 The repository's `examples` project installs this library as an editable local
 dependency, so library changes are available there after syncing.

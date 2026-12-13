@@ -1,0 +1,17 @@
+services:
+  lgtm:
+    image: grafana/otel-lgtm:latest
+    container_name: otel-lgtm
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+      - "4317:4317"
+      - "4318:4318"
+    environment:
+      ENABLE_LOGS_TEMPO: "true"
+    volumes:
+      - lgtm-data:/data
+      - ./tempo-config.yaml:/otel-lgtm/tempo-config.yaml:ro
+
+volumes:
+  lgtm-data:

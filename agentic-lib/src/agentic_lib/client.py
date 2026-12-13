@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlparse
 
 from openai import OpenAI
 from openai.types.chat import ChatCompletion
+from observability_lib import telemetry
 
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 DEFAULT_GEMINI_MODEL = "gemma-4-31b-it"
@@ -34,6 +36,7 @@ class AgenticClient:
             raise AgenticConfigurationError("model must not be empty")
 
         self.model = model.strip()
+        self.provider = _provider_name(base_url)
         options: dict[str, Any] = {"api_key": api_token.strip()}
         if base_url is not None:
             options["base_url"] = base_url
@@ -45,11 +48,31 @@ class AgenticClient:
 
     def complete(self, messages: Any, **options: Any) -> ChatCompletion:
         """Return the full chat-completion response."""
-        return self._client.chat.completions.create(
+        with telemetry.llm_call(
+            provider=self.provider,
             model=self.model,
-            messages=messages,
-            **options,
-        )
+        ) as span:
+            telemetry.record_genai_request(
+                span,
+                model=self.model,
+                messages=messages,
+                options=options,
+            )
+            completion = self._client.chat.completions.create(
+                model=self.model,
+                messages=messages,
+                **options,
+            )
+            telemetry.record_genai_response(
+                span, getattr(completion, "choices", completion)
+            )
+            telemetry.record_llm_usage(
+                span,
+                getattr(completion, "usage", None),
+                provider=self.provider,
+                model=self.model,
+            )
+            return completion
 
     def ask(
         self,
@@ -94,3 +117,15 @@ def generate_text(
     """
     with AgenticClient(api_token, model=model, base_url=base_url) as client:
         return client.ask(prompt, instructions=instructions, **options)
+
+
+def _provider_name(base_url: str | None) -> str:
+    if base_url is None:
+        return "openai"
+    parsed = urlparse(base_url)
+    host = (parsed.hostname or "openai-compatible").lower()
+    if "googleapis.com" in host or "generativelanguage" in host:
+        return "gemini"
+    if "ollama" in host or (host in {"localhost", "127.0.0.1"} and parsed.port == 11434):
+        return "ollama"
+    return host

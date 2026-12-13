@@ -1,5 +1,8 @@
 # Examples
 
+Reusable OpenTelemetry hooks are available from `observability-lib`. The API
+project's `.env.example` documents the local Grafana OTLP settings.
+
 This directory is the Python examples project in the `indian_share_market` repository. It uses [uv](https://docs.astral.sh/uv/) for Python version selection, dependencies, and environment management. JupyterLab and `ipykernel` are included as development dependencies for notebook work.
 
 ## After checkout

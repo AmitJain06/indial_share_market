@@ -11,6 +11,7 @@ dependencies = [
     "agentic-lib",
     "fastapi[standard]>=0.166.0",
     "indian-share-market-manager",
+    "observability-lib[otel]",
 ]
 
 [build-system]
@@ -23,3 +24,4 @@ entrypoint = "indian_share_market_api.main:app"
 [tool.uv.sources]
 indian-share-market-manager = { path = "../indian_share_market_manager", editable = true }
 agentic-lib = { path = "../agentic-lib", editable = true }
+observability-lib = { path = "../observability-lib", editable = true }
