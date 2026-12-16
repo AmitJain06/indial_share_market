@@ -36,6 +36,26 @@ Do not commit `.env` or paste the token into a notebook cell. Start JupyterLab f
 uv run --env-file .env jupyter lab
 ```
 
+This makes `.env` variables available through `os.environ` in notebook cells,
+so notebooks do not need `python-dotenv` or a `load_dotenv()` call. If Jupyter
+is already running, stop it and relaunch it with this command after changing
+`.env`.
+
+To automatically reload imported Python modules from the editable sibling
+libraries (`agentic-lib`, `indian_share_market_manager`, `upstox-lib`, and
+`observability-lib`) while editing them, make this the **first code cell** in
+the notebook and run it before importing those libraries:
+
+```python
+%load_ext autoreload
+%autoreload 2
+```
+
+IPython reloads imported modules before each cell runs, so most source-code
+edits take effect without restarting the notebook kernel. After installing or
+updating dependencies with `uv sync`, restart the kernel so it uses the updated
+environment.
+
 In JupyterLab, open or create a `.ipynb` notebook and choose the **Python (examples)** kernel if prompted. Read the token in a notebook without displaying it:
 
 ```python
@@ -57,7 +77,7 @@ answer = generate_text(
 print(answer)
 ```
 
-If Jupyter is already running, stop the server and relaunch it with the command above so the notebook kernel inherits the environment variable. The environment is managed by `uv`, so packages added to this project are available after syncing.
+The environment is managed by `uv`, so packages added to this project are available after syncing.
 
 ## Use the local libraries
 

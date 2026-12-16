@@ -12,6 +12,7 @@ dependencies = [
     "indian-share-market-manager",
     "upstox-lib",
     "observability-lib[otel]",
+    "gradio>=6.33.0",
 ]
 
 [project.scripts]
